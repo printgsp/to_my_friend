@@ -50,19 +50,32 @@ const MOOD_ORB_CLASSES = { aurora: 'orb-aurora', bluehour: 'orb-rose', moonlit: 
 const PHONE_VIEW_ORDER = ['panorama', 'train', 'ferris', 'carousel', 'star'];
 const PHONE_VIEW_NAMES = { panorama: '全景', train: '列车', ferris: '摩天轮', carousel: '木马', star: '星尖' };
 
+// The WebGL buffer, camera aspect and CSS box must always share one measurement.
+// Mobile browser toolbars can change visualViewport.height without changing
+// window.innerHeight; reading the canvas host (sized by --app-height) avoids a
+// stale, squeezed picture after rotation or a toolbar collapse.
+function getRenderViewport() {
+  const host = document.getElementById('canvas-host');
+  const width = Math.max(1, Math.round(host?.clientWidth || window.innerWidth));
+  const height = Math.max(1, Math.round(host?.clientHeight || window.innerHeight));
+  return { width, height };
+}
+
 function panoramaView() {
-  return window.innerWidth / window.innerHeight < 0.75 ? MOBILE_PANORAMA : CAMERA_VIEWS.panorama;
+  const { width, height } = getRenderViewport();
+  return width / height < 0.75 ? MOBILE_PANORAMA : CAMERA_VIEWS.panorama;
 }
 
 function init() {
   const host = document.getElementById('canvas-host');
   const isHandheld = document.documentElement.classList.contains('handheld')
-    || (window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) <= 600);
+    || (window.matchMedia('(pointer: coarse)').matches && Math.min(getRenderViewport().width, getRenderViewport().height) <= 600);
+  const initialViewport = getRenderViewport();
   const devicePixelRatio = Math.max(1, window.devicePixelRatio || 1);
   const initialPixelRatio = isHandheld ? Math.min(devicePixelRatio, 1.15) : Math.min(devicePixelRatio, 1.35);
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   renderer.setPixelRatio(initialPixelRatio);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(initialViewport.width, initialViewport.height);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -95,8 +108,11 @@ function init() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(MOOD_PRESETS.aurora.bg);
   scene.fog = new THREE.FogExp2(MOOD_PRESETS.aurora.fog, MOOD_PRESETS.aurora.fogDensity);
-  const panoramaFov = () => (window.innerWidth / window.innerHeight < 0.75 ? 54 : 42);
-  const camera = new THREE.PerspectiveCamera(panoramaFov(), window.innerWidth / window.innerHeight, 0.1, 600);
+  const panoramaFov = () => {
+    const { width, height } = getRenderViewport();
+    return width / height < 0.75 ? 54 : 42;
+  };
+  const camera = new THREE.PerspectiveCamera(panoramaFov(), initialViewport.width / initialViewport.height, 0.1, 600);
   camera.position.copy(INTRO_POSITION);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(INTRO_TARGET);
@@ -224,10 +240,10 @@ function init() {
   //   MSAA scene render → multi-mip bloom → anamorphic streaks + crepuscular rays + filmic grade (HDR)
   //   → tone-mapping / sRGB → (FXAA only when MSAA is off) → film finish (CA, vignette, grain, dither)
   const composer = new EffectComposer(renderer);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(initialViewport.width, initialViewport.height);
   const scenePass = new MSAARenderPass(scene, camera, 4);
   composer.addPass(scenePass);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth * 0.5)), Math.max(1, Math.floor(window.innerHeight * 0.5))), 0.36, 0.52, 1.18);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, Math.floor(initialViewport.width * 0.5)), Math.max(1, Math.floor(initialViewport.height * 0.5))), 0.36, 0.52, 1.18);
   // Scrub NaN/Inf/overflow before the bloom blur: a single bad HDR pixel would otherwise smear into
   // large black squares through the mip chain (seen at the spell's impact frame).
   {
@@ -264,9 +280,10 @@ function init() {
     filmFinish.uniforms.uAberration.value = 0.0005;
   }
   function updateFXAAResolution(ratio) {
+    const { width, height } = getRenderViewport();
     fxaa.material.uniforms.resolution.value.set(
-      1 / (window.innerWidth * ratio),
-      1 / (window.innerHeight * ratio),
+      1 / (width * ratio),
+      1 / (height * ratio),
     );
   }
   updateFXAAResolution(initialPixelRatio);
@@ -1312,8 +1329,9 @@ function init() {
     onHandCursor(data) {
       if (!data) { handCursor.hidden = true; return; }
       handCursor.hidden = false;
-      handCursor.style.left = `${clamp(data.x, 0.04, 0.96) * window.innerWidth}px`;
-      handCursor.style.top = `${clamp(data.y, 0.08, 0.88) * window.innerHeight}px`;
+      const { width, height } = getRenderViewport();
+      handCursor.style.left = `${clamp(data.x, 0.04, 0.96) * width}px`;
+      handCursor.style.top = `${clamp(data.y, 0.08, 0.88) * height}px`;
       handCursor.dataset.gesture = data.gesture;
       handCursor.querySelector('strong').textContent = data.label;
     },
@@ -1697,8 +1715,7 @@ function init() {
     applyRenderResolution(QUALITY_PRESETS[qualityTier] || QUALITY_PRESETS.ultra);
   };
   function resolveRenderRatio(preset) {
-    const width = Math.max(1, window.innerWidth);
-    const height = Math.max(1, window.innerHeight);
+    const { width, height } = getRenderViewport();
     const nativeDpr = Math.max(1, window.devicePixelRatio || 1);
     const budgetRatio = Math.sqrt(preset.pixelBudget / (width * height)) * dynResScale;
     // Behind the opening letter the scene is only a soft backdrop: render it at a fraction of the
@@ -1712,11 +1729,12 @@ function init() {
 
   function applyRenderResolution(preset) {
     const ratio = resolveRenderRatio(preset);
+    const { width, height } = getRenderViewport();
     state.pixelRatio = ratio;
     renderer.setPixelRatio(ratio);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(width, height);
     composer.setPixelRatio(ratio);
-    composer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(width, height);
     updateFXAAResolution(ratio);
     // when dynamic resolution trims pixels, add a little more CAS so edges and text stay crisp
     {
@@ -3491,14 +3509,31 @@ function init() {
   });
 
   function resize() {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const { width, height } = getRenderViewport();
+    camera.aspect = width / height;
     if (paused) camera.fov = panoramaFov();
     camera.updateProjectionMatrix();
     // 窗口尺寸变化时重新套用像素预算（不要把 2x Retina 尺寸直接乘进渲染目标）
     applyRenderResolution(QUALITY_PRESETS[qualityTier] || QUALITY_PRESETS.high);
     if (paused) draw(simT, true);
   }
-  window.addEventListener('resize', resize);
+  let resizeFrame = 0;
+  function scheduleResize() {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      resize();
+      // WebKit can update visualViewport one frame after the toolbar settles.
+      resizeFrame = requestAnimationFrame(resize);
+    });
+  }
+  window.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', () => {
+    scheduleResize();
+    window.setTimeout(resize, 280);
+    window.setTimeout(resize, 680);
+  });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleResize);
+  if (window.ResizeObserver) new ResizeObserver(scheduleResize).observe(host);
   window.addEventListener('pagehide', () => gesture.stop());
 
   window.__seek = (value) => {

@@ -914,6 +914,17 @@ html.handheld select {
 }
 
 /* ---------- Cross-browser viewport & orientation fallbacks ---------- */
+/* The scene host must end where the visible browser area ends, not behind the
+   mobile toolbar. WebGL sizing reads this same box in scene.js. */
+html.handheld #canvas-host {
+  inset: 0 0 auto 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  height: var(--app-height, 100dvh);
+  overflow: hidden;
+}
+
 html.handheld #experience {
   height: 100vh;
   height: 100dvh;
@@ -1036,6 +1047,8 @@ html.handheld #experience {
   html.handheld .mobile-hud {
     position: fixed;
     inset: 0;
+    bottom: auto;
+    height: var(--app-height, 100dvh);
     z-index: 24;
     pointer-events: none;
   }
